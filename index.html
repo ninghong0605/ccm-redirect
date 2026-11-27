@@ -27,51 +27,96 @@ button{background:#1b2027;color:#e6e8eb;border:1px solid #2a2f36;border-radius:.
   <div id="hint">电脑刚开机时可能需要等一会儿</div>
 </div>
 <script>
+const REPO = 'ninghong0605/ccm-redirect';
+const msg = document.getElementById('msg');
+const hint = document.getElementById('hint');
+const spin = document.getElementById('spin');
+
+function finish(text, hintText) {
+  spin.style.display = 'none';
+  msg.textContent = text;
+  hint.textContent = hintText || '';
+}
+
+// --- 1) 一次性令牌：只放在 # 后面，fragment 永远不会发给服务器 ---
+const hp = new URLSearchParams(location.hash.replace(/^#/, ''));
+const incoming = hp.get('token');
+if (incoming) localStorage.setItem('ccm_token', incoming);
+if (location.hash) history.replaceState(null, '', location.pathname);
+const token = localStorage.getItem('ccm_token');
+if (!token) {
+  finish('缺少访问令牌。', '请重新扫描电脑上生成的二维码。');
+  throw new Error('no token');
+}
+
+// --- 2) 稳定的设备令牌：首次访问生成，之后一直沿用 ---
+let dev = localStorage.getItem('ccm_device');
+if (!/^[0-9a-f]{32}$/.test(dev || '')) {
+  const a = new Uint8Array(16);
+  crypto.getRandomValues(a);
+  dev = Array.from(a, b => b.toString(16).padStart(2, '0')).join('');
+  localStorage.setItem('ccm_device', dev);
+}
+
+// --- 3) 取当前隧道地址：优先走 GitHub API（不受 Pages CDN 缓存影响）---
+async function currentUrl() {
+  try {
+    const r = await fetch(
+      'https://api.github.com/repos/' + REPO + '/contents/url.json?ref=main',
+      { headers: { Accept: 'application/vnd.github.raw' }, cache: 'no-store' }
+    );
+    if (r.ok) {
+      const j = JSON.parse(await r.text());
+      if (j && j.url) return j.url;
+    }
+  } catch (e) { /* 可能是限流或网络问题，退回静态文件 */ }
+  try {
+    const r = await fetch('url.json?t=' + Date.now(), { cache: 'no-store' });
+    const j = await r.json();
+    if (j && j.url) return j.url;
+  } catch (e) {}
+  return null;
+}
+
+// --- 4) 跳转前先探测隧道是否真的活着，避免落到 Cloudflare 1016 ---
+function alive(base, timeout = 7000) {
+  return new Promise(resolve => {
+    const img = new Image();
+    let done = false;
+    const end = ok => { if (!done) { done = true; resolve(ok); } };
+    const t = setTimeout(() => end(false), timeout);
+    img.onload = () => { clearTimeout(t); end(true); };
+    img.onerror = () => { clearTimeout(t); end(false); };
+    img.src = base + '/icons/icon-192.png?p=' + Date.now();
+  });
+}
+
+// --- 5) 主流程 ---
 (async () => {
-  const msg = document.getElementById('msg');
-  const hint = document.getElementById('hint');
-  const spin = document.getElementById('spin');
+  const deadline = Date.now() + 150000;
+  let last = null;
 
-  // 1) 一次性令牌：只放在 # 后面，fragment 永远不会发给服务器
-  const hp = new URLSearchParams(location.hash.replace(/^#/, ''));
-  const incoming = hp.get('token');
-  if (incoming) localStorage.setItem('ccm_token', incoming);
-  if (location.hash) history.replaceState(null, '', location.pathname);
-  const token = localStorage.getItem('ccm_token');
-  if (!token) {
-    spin.style.display = 'none';
-    msg.innerHTML = '缺少访问令牌。<br>请重新扫描电脑上生成的二维码。';
-    hint.textContent = '';
-    return;
-  }
-
-  // 2) 稳定的设备令牌：首次访问生成，之后一直沿用，换 origin 也不会被当成新设备
-  let dev = localStorage.getItem('ccm_device');
-  if (!/^[0-9a-f]{32}$/.test(dev || '')) {
-    const a = new Uint8Array(16);
-    crypto.getRandomValues(a);
-    dev = Array.from(a, b => b.toString(16).padStart(2, '0')).join('');
-    localStorage.setItem('ccm_device', dev);
-  }
-
-  // 3) 取电脑当前隧道地址；失败或空就重试
-  const t0 = Date.now();
-  while (Date.now() - t0 < 45000) {
-    try {
-      const r = await fetch('url.json?t=' + Date.now(), { cache: 'no-store' });
-      const j = await r.json();
-      if (j && j.url) {
-        const base = String(j.url).replace(/\/+$/, '');
+  while (Date.now() < deadline) {
+    const url = await currentUrl();
+    if (url) {
+      last = url;
+      const base = String(url).replace(/\/+$/, '');
+      if (await alive(base)) {
         location.replace(base + '/#token=' + encodeURIComponent(token) + '&device=' + dev);
         return;
       }
-    } catch (e) { /* 网络抖动，继续重试 */ }
-    await new Promise(r => setTimeout(r, 3000));
+      msg.textContent = '电脑的隧道还没就绪…';
+      hint.textContent = '正在等它上线（地址可能刚换新）';
+    } else {
+      msg.textContent = '正在获取电脑地址…';
+    }
+    await new Promise(r => setTimeout(r, 6000));
   }
 
-  spin.style.display = 'none';
-  msg.textContent = '没拿到电脑地址。';
-  hint.textContent = '确认电脑已开机、claude-chat-mobile 正在运行，然后重试。';
+  finish(
+    '暂时连不上电脑。',
+    last ? '电脑可能刚重启、隧道还没连上。稍等一会儿再点重试。' : '确认电脑已开机、claude-chat-mobile 正在运行。'
+  );
   const b = document.createElement('button');
   b.textContent = '重试';
   b.onclick = () => location.reload();
