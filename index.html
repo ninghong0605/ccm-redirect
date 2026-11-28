@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon-180.png">
+<meta name="theme-color" content="#0b0d10">
 <title>Claude Chat Mobile</title>
 <style>
 :root{color-scheme:dark}
@@ -28,6 +31,7 @@ button{background:#1b2027;color:#e6e8eb;border:1px solid #2a2f36;border-radius:.
 </div>
 <script>
 const REPO = 'ninghong0605/ccm-redirect';
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 const msg = document.getElementById('msg');
 const hint = document.getElementById('hint');
 const spin = document.getElementById('spin');
@@ -93,6 +97,12 @@ function alive(base, timeout = 7000) {
 
 // --- 5) 主流程 ---
 (async () => {
+  // ?install=1：先别跳走，留出「添加到主屏幕」的时间（装好后图标走 start_url，不带这个参数）
+  if (new URLSearchParams(location.search).get('install') === '1') {
+    msg.textContent = '先把这个页面装成图标';
+    hint.textContent = '点浏览器菜单 ⋮ →「安装应用」或「添加到主屏幕」，装好后再点新图标进入。20 秒后自动继续。';
+    await new Promise(r => setTimeout(r, 20000));
+  }
   const deadline = Date.now() + 150000;
   let last = null;
 
