@@ -98,10 +98,13 @@ function alive(base, timeout = 7000) {
 // --- 5) 主流程 ---
 (async () => {
   // ?install=1：先别跳走，留出「添加到主屏幕」的时间（装好后图标走 start_url，不带这个参数）
-  if (new URLSearchParams(location.search).get('install') === '1') {
+  // 只打扰一次：装过一次后即使被做成了普通书签，也不会每次都等。
+  if (new URLSearchParams(location.search).get('install') === '1'
+      && localStorage.getItem('ccm_installed') !== '1') {
     msg.textContent = '先把这个页面装成图标';
     hint.textContent = '点浏览器菜单 ⋮ →「安装应用」或「添加到主屏幕」，装好后再点新图标进入。20 秒后自动继续。';
     await new Promise(r => setTimeout(r, 20000));
+    localStorage.setItem('ccm_installed', '1');
   }
   const deadline = Date.now() + 150000;
   let last = null;
